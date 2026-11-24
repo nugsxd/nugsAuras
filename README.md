@@ -59,6 +59,34 @@ a tooltip usually shows the first. Add a spell by either number, or by name, and
 id sharing that name is matched. Type a name and you get one row per spell to pick
 from, so nothing is committed before you have seen what it resolved to.
 
+### Only at so many stacks
+
+Each spell on an **Only these** list has a small box beside it. Blank means always
+show; a number keeps that spell's icon parked until the aura reaches that many stacks.
+The position stays reserved either way, so a fixed row still reads by shape.
+
+This needs the game to be answering about that spell's count, and whether it does
+varies per spell and per fight. **Where it will not answer, the icon shows** — an aura
+hidden because the client went quiet would look like the addon breaking. `/na stacks`
+says which of your spells are readable right now.
+
+Plenty of spells will not answer in combat, which is where this is least useful and
+most wanted. If what you are really tracking is a proc rather than a number, read on.
+
+### Procs that are not buffs
+
+Some procs apply no aura at all — they **replace** an ability. A Trickster rogue
+capping Escalating Blade gets no buff saying Coup de Grace is ready; the finisher just
+becomes a different spell.
+
+Make a **cooldown** group, list the spell you normally press, and set **Show** to *Only
+while replaced by another spell*. It stays empty until a talent turns that spell into
+something else, then draws the replacement's icon. List Eviscerate and you get Coup de
+Grace the instant Escalating Blade caps.
+
+An override is plain spell data, so there is nothing here for the game to withhold.
+Where a stack threshold goes quiet in a fight, this does not.
+
 ## Honest limits
 
 - **The engine decides the order icons appear in**, not your spell list. Sorting is
@@ -88,6 +116,7 @@ exactly as they are. Samples are `/na test`, when you ask for them.
 /na test             sample icons on or off
 /na diag             what each group is filtering on, and where its icons came from
 /na scan             read the auras on a unit, to find a spell id
+/na stacks           whether your spells' stack counts are readable right now
 ```
 
 ## Notes
