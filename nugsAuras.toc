@@ -1,12 +1,12 @@
 # 12.1 only, and that is not a packaging oversight. The display is built on the
 # AuraContainer frame type, which does not exist on 12.0.7 - on that client the
 # addon loads and draws nothing. Listing 120007 here would ship that silently.
-## Interface: 120105, 16001
+## Interface: 120107, 16001
 ## Title: nugsAuras
 ## Category: nugsAddons
 ## Notes: Free-floating buff and debuff groups you place wherever you want them,|ninstead of bolted to a unit frame or a nameplate.|nRequires patch 12.1.|nSupports LibSharedMedia fonts.|nCreated by nugs.
 ## Author: nugs
-## Version: 0.40.5
+## Version: 0.40.6
 ## IconTexture: Interface\AddOns\nugsAuras\icon
 
 # NOTE: if the addon list shows a blank icon, this BLP is not loading on your

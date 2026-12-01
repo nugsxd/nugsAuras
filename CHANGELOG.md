@@ -1,3 +1,8 @@
+## 0.40.6
+
+- **Updated for patch 12.1.7.** No behaviour changes — this marks the addon as current
+  so the client stops reporting it out of date.
+
 ## 0.40.5
 
 - `/na why` now shows, for each group, whether the game says its unit exists next to
