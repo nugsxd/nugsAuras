@@ -1,3 +1,20 @@
+## 0.41.0
+
+- **Your auras get out of the way while flying, in a vehicle and in a pet battle.**
+  Take off, climb into a vehicle or start a pet battle and every aura leaves the
+  screen; land, get out or finish the battle and they are back exactly as they would
+  have been. Flight paths count as flying. Standing on the ground on a flying mount
+  does not.
+
+  All three are on by default and each can be switched off on its own, at the bottom
+  of the **Load** tab under **Every aura** - they apply to every aura, not just the
+  one selected. Like the Right now conditions above them, they only hide: unlocking
+  to place your auras, or having the settings window open, still shows everything.
+
+  Works in combat, which matters for vehicle fights: the aura groups are hidden the
+  same way a Right now condition hides them, so nothing is rebuilt mid-fight.
+  `/na why` now also says whether one of these is what is hiding your auras.
+
 ## 0.40.6
 
 - **Updated for patch 12.1.7.** No behaviour changes — this marks the addon as current

@@ -3808,6 +3808,13 @@ function BUILDERS.load(p)
             verdict = "|cffff8080disabled|r on the What to show tab"
         elseif not built then
             verdict = "|cffff8080not loaded|r - a condition above does not match"
+        elseif NAU.HiddenBy and NAU.HiddenBy() then
+            -- The account-wide hide, said in the same breath as the per-aura ones:
+            -- otherwise an aura that vanished on take-off reads as a broken group.
+            local why = ({ flying = "flying", vehicle = "in a vehicle",
+                           petBattle = "in a pet battle" })[NAU.HiddenBy()] or NAU.HiddenBy()
+            verdict = "|cffffd479hidden while " .. why .. "|r - every aura is, see below. "
+                .. "It is only on screen because this window is open"
         elseif not visible then
             -- Says the contradiction out loud rather than letting you find it.
             --
@@ -3840,6 +3847,27 @@ function BUILDERS.load(p)
     end)
     sink[#sink + 1] = clearBtn
     R:Add(clearBtn, 28)
+
+    ------------------------------------------------------------------ every aura
+    -- Not a property of the selected aura: these take EVERY aura off the screen. They
+    -- sit here because this is the tab that answers "when is it shown", and the header
+    -- says they are global so nobody hunts for the per-aura version. Like the Right
+    -- now rows they only hide; placing and this window being open still show
+    -- everything, or you could not set anything up on a flying mount.
+    R:Header("Every aura")
+    for _, opt in ipairs(NAU.HIDE_OPTIONS or {}) do
+        local key = opt.key
+        R:Add(Check(content, opt.label,
+            function() return NAU.db and NAU.db.hideWhen and NAU.db.hideWhen[key] end,
+            function(v)
+                NAU.db.hideWhen = NAU.db.hideWhen or {}
+                NAU.db.hideWhen[key] = v and true or false
+                if NAU.RecheckHide then NAU.RecheckHide() end
+                NAU.Display:UpdateAll()
+            end,
+            opt.tip), ROW_H)
+    end
+    R:Hint("Applies to every aura, not just this one.")
 end
 
 --------------------------------------------------------------------------------

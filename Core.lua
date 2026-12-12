@@ -2419,6 +2419,19 @@ NAU.defaults = {
     -- precision the one control that will not give it.
     snap          = 0,
 
+    -- Every aura comes off the screen while flying, in a vehicle or in a pet battle.
+    -- One switch per state, all on: the user's call was that this is a necessity rather
+    -- than a preference. The states are read by the shared nugsHide.lua, which loads
+    -- before this file; copied rather than referenced so nothing can write through
+    -- into that module's table. Applied in Display:UpdateGroup, beside the Right now
+    -- conditions, because it is the same kind of rule - it can flip mid-fight, it may
+    -- hide a group and never unbuild one.
+    hideWhen      = (function()
+        local t = {}
+        for k, v in pairs(NAU.HIDE_DEFAULTS or {}) do t[k] = v end
+        return t
+    end)(),
+
     -- Groups are stored by id and ordered by a separate array, so renaming or
     -- reordering never has to touch the settings themselves.
     groups     = {},
@@ -3420,8 +3433,28 @@ events:SetScript("OnEvent", function(_, event, arg1)
 
         if NAU.InitMinimap then NAU.InitMinimap() end
         NAU.Display:Rebuild()
+
+        -- Flying, a vehicle, a pet battle. nugsHide.lua only reports; UpdateGroup is
+        -- what acts on it, so a change of state is just one more reason to run the
+        -- coalesced update every other event already goes through. The options are
+        -- read through NAU.db every time, never captured: a profile copy replaces
+        -- the hideWhen table under us.
+        if NAU.WatchHide and not NAU.hideWatcher then
+            NAU.hideWatcher = NAU.WatchHide(
+                function() return NAU.db and NAU.db.hideWhen end,
+                function()
+                    if NAU.Display and NAU.Display.Touch then NAU.Display.Touch(nil) end
+                end)
+        end
     end
 end)
+
+-- Why the display is off the screen right now, or nil. "flying", "vehicle" or
+-- "petBattle", and only for a state whose option is on.
+function NAU.HiddenBy()
+    if not (NAU.db and NAU.HideReason) then return nil end
+    return NAU.HideReason(NAU.db.hideWhen)
+end
 
 --------------------------------------------------------------------------------
 -- Stack probe

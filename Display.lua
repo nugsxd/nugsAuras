@@ -2341,7 +2341,15 @@ function Display:UpdateGroup(id)
     -- point. It used to sit further down, past the two `return`s below - so a cooldown
     -- or item group never reached it and its Right now conditions did nothing at all.
     -- Setting Mounted on a potion and watching it stay on screen was exactly this.
-    if not NAU.GroupVisible(g) then
+    --
+    -- Flying, a vehicle, a pet battle: the same kind of rule, account-wide rather than
+    -- per group, and held to the same two promises - it may hide, it never unbuilds,
+    -- and anything you are placing or previewing stays up. Hiding the group frame is
+    -- what these conditions already do mid-fight, and that frame is ours, not a
+    -- protected one; the engine's buttons inside it are hidden with it rather than
+    -- touched. Nothing is remembered about what was showing - the next pass simply
+    -- works it out again, so it comes back exactly as it would have been.
+    if not NAU.GroupVisible(g) or (NAU.HiddenBy and NAU.HiddenBy()) then
         HideUnlessPreviewing()
         if not preview then return end
     end
@@ -4296,7 +4304,8 @@ function NAU.WhyProbe(quiet)
     local lines = {}
     local function line(s) lines[#lines + 1] = s end
 
-    line("where=" .. Where() .. "  provider=" .. lastProvider .. "  restrictions=" .. RestrictionStates())
+    line("where=" .. Where() .. "  provider=" .. lastProvider .. "  restrictions=" .. RestrictionStates()
+         .. "  hiddenBy=" .. tostring(NAU.HiddenBy and NAU.HiddenBy()))
 
     local _, class = UnitClass("player")
     line(("spec=%s class=%s combat=%s secret=%s enabled=%s locked=%s unlocked=%s options=%s test=%s engine=%s")
