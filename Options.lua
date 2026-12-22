@@ -483,7 +483,7 @@ local function Slider(parent, title, minV, maxV, step, getter, setter, fmt, type
         -- away from is not quietly thrown away - which is what a box that only takes
         -- Enter feels like it has done.
         local function Commit(self)
-            local n = tonumber((self:GetText() or ""):match("^%s*(-?%d+%.?%d*)%s*$"))
+            local n = tonumber((self:GetText() or ""):match("^%s*(-?%d*%.?%d+)"))
             if n then
                 n = math.max(minV, math.min(MaxOf(), math.floor(n / step + 0.5) * step))
                 setter(n)
@@ -501,8 +501,9 @@ local function Slider(parent, title, minV, maxV, step, getter, setter, fmt, type
         valueBox:SetScript("OnEnterPressed", Commit)
         valueBox:SetScript("OnEditFocusLost", Commit)
         valueBox:SetScript("OnEscapePressed", function(self)
-            self:ClearFocus()
+            -- Put back first: losing focus saves whatever is in the box.
             self:SetText(tostring(getter()))
+            self:ClearFocus()
         end)
     end
 
@@ -877,6 +878,21 @@ end
 -- name it if that ever fails.
 local catchers = {}
 
+-- Listen for Escape, but never at the price of the keyboard. A frame that listens
+-- without passing keys on swallows all of them, and passing them on cannot be switched
+-- on in combat - so one first built mid-fight stays deaf until it is next opened.
+local function ListenForKeys(frame)
+    local function listen()
+        if frame.nugsListening or InCombatLockdown() then return end
+        frame.nugsListening = true
+        frame:SetPropagateKeyboardInput(true)
+        frame:EnableKeyboard(true)
+    end
+    frame:EnableKeyboard(false)
+    frame:HookScript("OnShow", listen)
+    listen()
+end
+
 local function AttachPopupBehaviour(popup)
     local catcher = CreateFrame("Button", nil, UIParent)
     catchers[#catchers + 1] = catcher
@@ -904,8 +920,7 @@ local function AttachPopupBehaviour(popup)
     -- Escape closes the list rather than the window behind it. Propagation is left on
     -- for every other key, so this never swallows movement or typing; it is turned off
     -- only for the Escape actually being handled.
-    popup:EnableKeyboard(true)
-    SafePropagate(popup, true)
+    ListenForKeys(popup)
     popup:SetScript("OnKeyDown", function(self, key)
         if key == "ESCAPE" and not InCombatLockdown() then
             SafePropagate(self, false)
@@ -937,6 +952,9 @@ local function AttachPopupBehaviour(popup)
         SafePropagate(self, true)
         catcher:Hide()
     end)
+    -- Frames are born shown, so without this the first opening is not a change and
+    -- nothing above runs for it.
+    popup:Hide()
     return popup
 end
 
@@ -1031,11 +1049,20 @@ end
 
 local fontPopup
 
-local function ToggleFontPicker(anchorTo, onPick)
+-- `sharedToo` puts "the aura's own font" first, for the pieces of text that may have
+-- one of their own - which is stored as an empty name.
+local function ToggleFontPicker(anchorTo, onPick, sharedToo)
     if fontPopup and fontPopup:IsShown() then fontPopup:Hide() return end
     fontPopup = EnsurePopup(fontPopup, 232, 268)
-    FillPopup(fontPopup, NAU.FontList(), function(entry) onPick(entry.name) end,
+    local entries = NAU.FontList()
+    if sharedToo then
+        local all = { { name = "Default (the aura's font)", shared = true } }
+        for _, entry in ipairs(entries) do all[#all + 1] = entry end
+        entries = all
+    end
+    FillPopup(fontPopup, entries, function(entry) onPick(entry.shared and "" or entry.name) end,
         function(row, entry)
+            if entry.shared then return end
             -- Previewed in the font itself, and named as unavailable rather than
             -- silently drawn in the default face if the file will not load - a name
             -- you can pick that then does not draw is worse than not offering it.
@@ -1062,7 +1089,8 @@ local function ToggleListPicker(anchorTo, entries, onPick)
     -- Tall enough for the longest list this is used for, and no taller: the popup
     -- scrolls, so the only cost of guessing high is empty space under a short list.
     listPopup = EnsurePopup(listPopup, 160, math.min(#entries * 22 + 10, 224))
-    listPopup:SetHeight(math.min(#entries * 22 + 10, 224))
+    -- As wide as the button it drops from, or the longer answers are cut off.
+    listPopup:SetSize(math.max(160, anchorTo:GetWidth() or 0), math.min(#entries * 22 + 10, 224))
     FillPopup(listPopup, entries, function(entry) onPick(entry.key) end,
         function(row, entry) row.label:SetText(entry.label) end)
     PlacePopup(listPopup, anchorTo)
@@ -1318,6 +1346,9 @@ end
 --------------------------------------------------------------------------------
 
 local function SelectGroup(id)
+    -- Finish what is being typed while it still belongs to the aura it was typed on.
+    local focus = GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus()
+    if focus then focus:ClearFocus() end
     selectedID = id
     if NAU.char then NAU.char.lastGroup = id end
     RebuildGroupList()
@@ -1757,7 +1788,7 @@ local function ShadowRows(col, content, prefix, applies)
         function(v) G()[prefix .. "ShadowX"] = v; NAU.Display:Rebuild() end,
         "%d px", true), 42, On)
 
-    col:Add(Slider(content, "Shadow down (y)", -20, 20, 1,
+    col:Add(Slider(content, "Shadow up (y)", -20, 20, 1,
         function() return G() and G()[prefix .. "ShadowY"] or 0 end,
         function(v) G()[prefix .. "ShadowY"] = v; NAU.Display:Rebuild() end,
         "%d px", true), 42, On)
@@ -2065,7 +2096,10 @@ function BUILDERS.filter(p)
         ROW_H, IsAuraWatch)
 
     ----------------------------------------------------------------- right column
-    R:Header("Sorting", IsAuraWatch)
+    -- A spell list is drawn in the order it is typed, so there is nothing to sort.
+    local function Sorted() return IsAuraWatch() and NAU.EngineArranged(G()) end
+
+    R:Header("Sorting", Sorted)
 
     R:Add(Dropdown(content, "Order",
         { { key = "default",    label = "Mine first"      },
@@ -2074,13 +2108,13 @@ function BUILDERS.filter(p)
           { key = "name",       label = "Name"            },
           { key = "unsorted",   label = "As they come"    } },
         function() return G() and (G().sort or "default") end,
-        function(v) G().sort = v end), 26, IsAuraWatch)
+        function(v) G().sort = v end), 26, Sorted)
 
     R:Add(Check(content, "Reverse order",
         function() return G() and G().sortReverse end,
-        function(v) G().sortReverse = v end), ROW_H, IsAuraWatch)
+        function(v) G().sortReverse = v end), ROW_H, Sorted)
 
-    R:Hint("Sorting happens in the client. The addon is not allowed to compare\ntwo expiry times itself, so these are the orders that exist.", IsAuraWatch)
+    R:Hint("Sorting happens in the client. The addon is not allowed to compare\ntwo expiry times itself, so these are the orders that exist.", Sorted)
 
     R:Gap(8)
     local filterFS = Label(content, "", "GameFontDisableSmall", C.faint)
@@ -2112,12 +2146,22 @@ function BUILDERS.layout(p)
     -- container, which has none.
     local function IsAura()   local g = G() return g and not NAU.IsContainer(g) end
     local function IsGroup()  local g = G() return g and NAU.IsContainer(g) end
+    -- The game lines these up itself. Which end the line starts from is ours to say;
+    -- wrapping it is not.
+    local function ByGame()   local g = G() return g and NAU.EngineArranged(g) end
+    local function ByUs()     local g = G() return g and not NAU.EngineArranged(g) end
+    local function Wraps()    return IsAura() and ByUs() end
 
     L:Header("Arrangement")
 
     L:Add(Choice(content, "Grows", NAU.GROWTH,
         function() return G() and G().growth end,
-        function(v) G().growth = v end), 26)
+        function(v) G().growth = v end), 26, ByUs)
+    L:Add(Choice(content, "Grows",
+        { { key = "RIGHT", label = "Right" }, { key = "LEFT", label = "Left" } },
+        function() return G() and (G().growth == "LEFT" and "LEFT" or "RIGHT") end,
+        function(v) G().growth = v end), 26, ByGame)
+    L:Hint("The game lines up category auras itself, in one row.", ByGame)
 
     -- Arranging is an ACTION now, not a rule the group enforces.
     --
@@ -2140,7 +2184,9 @@ function BUILDERS.layout(p)
 
     L:Add(Slider(content, "Icon size", 12, 96, 1,
         function() return G() and G().size or 36 end,
-        function(v) G().size = v end, "%d px"), 42, IsAura)
+        function(v) G().size = v end, "%d px"), 42,
+        -- Text is sized by its font, on the Look tab.
+        function() return IsAura() and NAU.DisplayMode(G()) ~= "text" end)
 
     L:Add(Slider(content, "Spacing", 0, 24, 1,
         function() return G() and G().spacing or 4 end,
@@ -2150,17 +2196,23 @@ function BUILDERS.layout(p)
         function() return G() and G().scale or 1 end,
         function(v) G().scale = v end, "%.2fx"), 42)
 
+    -- Not for cooldowns and items: those lists show everything you put on them.
+    local function Limited()
+        local g = G()
+        return IsAura() and g.watch ~= "cooldown" and g.watch ~= "items"
+    end
+
     R:Header("How many", IsAura)
 
     R:Add(Slider(content, "Most icons shown", 1, 40, 1,
         function() return G() and G().maxCount or 8 end,
-        function(v) G().maxCount = v end, "%d"), 42, IsAura)
+        function(v) G().maxCount = v end, "%d"), 42, Limited)
 
     R:Add(Slider(content, "Wrap after", 1, 20, 1,
         function() return G() and G().perRow or 8 end,
-        function(v) G().perRow = v end, "%d"), 42, IsAura)
+        function(v) G().perRow = v end, "%d"), 42, Wraps)
 
-    R:Hint("Icons past the wrap start a new line, offset in the direction\nthe group grows.", IsAura)
+    R:Hint("Icons past the wrap start a new line, offset in the direction\nthe group grows.", Wraps)
 
     R:Hint("Drag the frame AROUND the auras to move the whole group. Drag one of\n" ..
            "the auras to move just that one - being in a group does not stop you.\n\n" ..
@@ -2213,9 +2265,7 @@ function BUILDERS.layout(p)
     R:Add(posFS, 18)
 
     local centreBtn = Button(content, "Move to centre", 140, 24, function()
-        local g = G()
-        g.point, g.relPoint, g.x, g.y = "CENTER", "CENTER", 0, 0
-        Apply()
+        if selectedID then NAU.CentreGroup(selectedID) end
         NAU.RefreshOptions()
     end)
     sink[#sink + 1] = centreBtn
@@ -2293,10 +2343,6 @@ function BUILDERS.display(p)
         function(v) G().reverseSwipe = v end,
         "Off: the dark wedge covers what is left and shrinks away, so the icon gets brighter as the aura runs out. On: the icon starts clear and darkens as time is spent, the way most cooldown displays read."),
         ROW_H, function() local g = G() return g and g.showSwipe and IconMode() end)
-
-    L:Add(Check(content, "Dim auras that are not mine",
-        function() return G() and G().desatOthers end,
-        function(v) G().desatOthers = v end), ROW_H, IconMode)
 
     ---------------------------------------------------------------------- border
     L:Header("Border", IconMode)
@@ -2387,6 +2433,11 @@ function BUILDERS.display(p)
     -- Also on losing focus, so text typed and then clicked away from is not silently
     -- discarded - which is what a box that only takes Enter feels like it has done.
     nameBox:SetScript("OnEditFocusLost", function(self) CommitName(self:GetText()) end)
+    nameBox:SetScript("OnEscapePressed", function(self)
+        local g = G()
+        self:SetText((g and g.nameText) or "")
+        self:ClearFocus()
+    end)
     nameBox.Refresh = function()
         local g = G()
         if nameBox:HasFocus() then return end
@@ -2411,7 +2462,7 @@ function BUILDERS.display(p)
                 G().nameFont = name
                 NAU.Display:Rebuild()
                 NAU.RefreshOptions()
-            end)
+            end, true)
         end), ROW_H, HasLabel)
 
     -- Zero is the OFF position and reads as "default" rather than as a six-point font,
@@ -2542,7 +2593,7 @@ function BUILDERS.look(p)
                     G()[prefix .. "Font"] = name
                     NAU.Display:Rebuild()
                     NAU.RefreshOptions()
-                end)
+                end, true)
             end), ROW_H, Numbers)
 
         -- Zero is the OFF position and reads as "default" rather than as a six-point
@@ -2851,7 +2902,7 @@ function BUILDERS.spells(p)
         function() return G() and G().spellMode end,
         function(v) G().spellMode = v end), 26, AuraMode)
 
-    L:Hint("|cffffd479Off|r - the categories below decide, and the spell list is ignored.\n" ..
+    L:Hint("|cffffd479Categories decide|r - the categories below do the choosing, and the spell list is ignored.\n" ..
            "|cffffd479Only these|r - nothing but the spells you list, in the order you list them.\n" ..
            "|cffffd479All but these|r - the categories decide, minus the spells you list.\n" ..
            "|cffffd479Always show these|r - every listed spell stays on screen, lit when it lands.",
@@ -2865,7 +2916,7 @@ function BUILDERS.spells(p)
     local function CategoriesApply()
         local g = G()
         -- Never in cooldown mode: there is no filter for a category to narrow.
-        return g and g.watch ~= "cooldown"
+        return g and g.watch ~= "cooldown" and g.watch ~= "items"
                and (g.spellMode == "off" or g.spellMode == "exclude")
     end
 
@@ -2890,7 +2941,7 @@ function BUILDERS.spells(p)
     end
 
     L:Hint("|cff888888Categories do not apply on this mode - the spell list below is the\n" ..
-           "whole filter.|r", function() return not CategoriesApply() end)
+           "whole filter.|r", function() return AuraMode() and not CategoriesApply() end)
 
     -- The spell list and its scanner are all spell machinery. In item mode the list
     -- above is the list, and the only thing shared is the box - which takes an item
@@ -3219,7 +3270,7 @@ function BUILDERS.spells(p)
     stacksHead:SetPoint("RIGHT", -84, 0)
     L:Add(colHead, 13, function()
         local g = G()
-        return (g and g.watch ~= "items" and g.spellMode == "only"
+        return (g and g.watch ~= "items" and g.watch ~= "cooldown" and g.spellMode == "only"
                 and #(g.spellOrder or {}) > 0) and true or false
     end)
 
@@ -3259,6 +3310,9 @@ function BUILDERS.spells(p)
         -- exactly, the two touched.
         row.state:SetPoint("RIGHT", -123, 0)
         row.state:SetJustifyH("RIGHT")
+        -- The name gives way to it rather than running underneath.
+        row.text:SetPoint("RIGHT", row.state, "LEFT", -8, 0)
+        row.text:SetWordWrap(false)
 
         -- Per-spell stack threshold. One box per row rather than a setting on the
         -- group, because a stack count belongs to a spell: a row holding Icicles and
@@ -3456,7 +3510,8 @@ function BUILDERS.spells(p)
 
                 -- When the id entered is the ability and the aura is something
                 -- else, say so rather than quietly tracking a different number.
-                local resolvedID = NAU.ResolvedNote(spellID)
+                local cooldown = (g.watch == "cooldown")
+                local resolvedID = not cooldown and NAU.ResolvedNote(spellID)
                 row.text:SetText(string.format("%s |cff666666%d|r%s",
                     name or "unknown spell", spellID,
                     resolvedID and (" |cff8cd2ff-> aura " .. resolvedID .. "|r") or ""))
@@ -3465,7 +3520,7 @@ function BUILDERS.spells(p)
                 -- carry one: a category group has no named spell to ask the client
                 -- about, and "exclude" hands the whole list to the engine as a filter
                 -- rather than giving each spell a slot of its own to park.
-                local gated = (g.spellMode == "only")
+                local gated = (g.spellMode == "only") and not cooldown
                 row.stacks:SetShown(gated)
                 -- NOT while it has focus. A refresh can fire from anywhere - another
                 -- widget, a spell being added, the aura map being re-read - and
@@ -3479,7 +3534,11 @@ function BUILDERS.spells(p)
                 local color, verdict = SpellMark(spellID)
                 -- "Is it on the unit right now" beats "could it be read in theory"
                 -- when something is not showing, so it wins the label when known.
-                if liveMap and NAU.MatchListedSpell(liveMap, spellID) then
+                if cooldown then
+                    -- Your own spell: there is no unit for it to be on.
+                    row.state:SetText(NAU.SpellIsKnown(spellID) and "|cff80ff80you know this|r"
+                                                                or "|cff888888not known right now|r")
+                elseif liveMap and NAU.MatchListedSpell(liveMap, spellID) then
                     row.state:SetText("|cff80ff80on " .. g.unit .. " now|r")
                 elseif liveMap then
                     row.state:SetText("|cff888888not on " .. g.unit .. "|r  " .. color .. verdict .. "|r")
@@ -3514,7 +3573,7 @@ function BUILDERS.spells(p)
     -- will be standing, so it answers them here instead of leaving them to guess.
     L:Hint(function()
         local g = G()
-        if not g or g.watch == "items" then return "" end
+        if not g then return "" end
         if g.spellMode == "only" then
             return "The small box on each row is a |cffffd479stack threshold|r. Blank shows "
                 .. "that spell\nalways; a number keeps its icon parked until the aura "
@@ -3528,14 +3587,14 @@ function BUILDERS.spells(p)
             .. "mode.|r Each spell gets\na box for \"do not show this one under N stacks\". "
             .. "The other modes hand the whole\nlist to the game as a filter, so there is "
             .. "no per-spell icon to hold back."
-    end)
+    end, AuraMode)
 
-    L:Gap(10)
+    L:Gap(10, AuraMode)
     L:Hint("|cff80ff80shown by the game|r - the icon is drawn by Blizzard's aura engine, so it\n" ..
            "keeps working in raids and keys no matter how secret the aura is.\n\n" ..
-           "|cffffd479cannot auto-hide|r - it still displays exactly the same. Only\n" ..
-           "|cffffd479Hide the group when it is empty|r needs to ask the game about a spell,\n" ..
-           "and this one will not answer - so a group holding it stays visible.")
+           "|cffffd479cannot auto-hide|r - it still displays exactly the same. The game will\n" ..
+           "not say whether this one is up, so a group holding it is never put away as\n" ..
+           "empty.", AuraMode)
 end
 
 --------------------------------------------------------------------------------
@@ -3805,7 +3864,7 @@ function BUILDERS.load(p)
         local visible = built and NAU.GroupVisible(g)
         local verdict
         if not g.enabled then
-            verdict = "|cffff8080disabled|r on the What to show tab"
+            verdict = "|cffff8080disabled|r - see Enabled at the top of this tab"
         elseif not built then
             verdict = "|cffff8080not loaded|r - a condition above does not match"
         elseif NAU.HiddenBy and NAU.HiddenBy() then
@@ -3835,7 +3894,10 @@ function BUILDERS.load(p)
             InCombatLockdown() and ", in combat" or ""))
     end
     sink[#sink + 1] = stateFS
+    stateFS:SetWordWrap(true)
     R:Add(stateFS, 34)
+    -- Two lines or four, depending on the answer.
+    R.items[#R.items].measure = true
 
     local clearBtn = Button(content, "Clear all conditions", 160, 24, function()
         local g = G()
@@ -4301,8 +4363,7 @@ local function BuildMoveBar()
 
     -- Escape locks rather than just dismissing the bar. Hiding it while things were
     -- still unlocked would leave the state with nothing on screen to end it.
-    f:EnableKeyboard(true)
-    SafePropagate(f, true)
+    ListenForKeys(f)
     f:SetScript("OnKeyDown", function(self, key)
         if key == "ESCAPE" and not InCombatLockdown() then
             SafePropagate(self, false)
@@ -4538,12 +4599,16 @@ combatWatch:SetScript("OnEvent", function()
         if NAU.RefreshOptions then NAU.RefreshOptions() end
     end
     if window and window:IsShown() then window:Hide() end
+    NAU.Display:StopTest()
 end)
 
 function NAU.ToggleOptions()
     EnsureWindow()
     if window:IsShown() then
         window:Hide()
+    elseif InCombatLockdown() then
+        -- The window fills your auras with samples while it is open.
+        NAU.Print("the settings cannot be opened during combat - try again after the fight.")
     else
         window:Show()
     end

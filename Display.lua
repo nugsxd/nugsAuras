@@ -102,6 +102,13 @@ local function PlaceButton(g, button, index, anchorTo)
     local dir  = GROWTH[g.growth] or GROWTH.RIGHT
     local per  = math.max(1, g.perRow)
 
+    -- Only samples come here for a group the engine arranges, and they have to stand
+    -- where the engine would put the real ones: one line, from the same corner.
+    if NAU.EngineArranged(g) then
+        per = math.huge
+        dir = { anchor = dir.anchor, dx = (g.growth == "LEFT") and -1 or 1, dy = 0, horizontal = true }
+    end
+
     -- Per axis, not one number. An icon is square so a single step served both
     -- directions; a bar is 180 by 18 and stepping down the screen by 180 leaves nine
     -- rows of empty space between every bar.
@@ -837,7 +844,7 @@ end
 
 -- Whether Blizzard's Cooldown Manager is tracking this spell for the current spec.
 -- That matters because a CDM-tracked spell can be followed in combat even when its
--- own aura lookup is secret - see the bridge above.
+-- own aura lookup is secret.
 --
 -- Built once into a set and cached, because the options window asks this per row
 -- per refresh and the honest answer costs four category queries plus a lookup per
@@ -875,14 +882,6 @@ BuildTrackedSet = function()
     return set
 end
 
-function NAU.CooldownManagerTracks(spellID)
-    if trackedSpells == nil then
-        trackedSpells = BuildTrackedSet() or false
-    end
-    if trackedSpells == false then return nil end
-    return trackedSpells[spellID] and true or false
-end
-
 function NAU.InvalidateTrackedSet()
     trackedSpells = nil
     -- The name expansion is built from the tracked and spellbook lists, so it goes
@@ -891,99 +890,9 @@ function NAU.InvalidateTrackedSet()
     if NAU.ClearRelatedCache then NAU.ClearRelatedCache() end
 end
 
---------------------------------------------------------------------------------
--- The Cooldown Manager bridge
---
--- Blizzard's own Cooldown Manager tracks auras for the current spec, and it is not
--- an addon - its code is untainted, so it may read the aura data we may not. What
--- it then leaves lying on its item frames is the useful part:
---
---   frame.cooldownID      plain, it is configuration rather than combat state
---   frame.auraInstanceID  plain, auraInstanceID is NeverSecret
---   frame.auraDataUnit    plain, "player" or "target"
---
--- Resolving cooldownID through GetCooldownViewerCooldownInfo gives a plain spellID.
--- So reading those three fields recovers exactly the spellID-to-aura mapping the
--- secret system withholds, **without calling a single restricted API ourselves**.
---
--- Two hard limits, both worth knowing before relying on it:
---   * it only covers spells the Cooldown Manager tracks for your current spec;
---   * CooldownViewerMixin:OnHide unregisters UNIT_AURA, so a hidden Cooldown
---     Manager stops updating and the bridge goes stale. It has to be switched on
---     and visible, which is why this is a fallback and not the primary path.
---------------------------------------------------------------------------------
+-- Counts the passes, so a map read once is shared by every group in the same one.
+local generation = 0
 
-local VIEWERS = {
-    "EssentialCooldownViewer",
-    "UtilityCooldownViewer",
-    "BuffIconCooldownViewer",
-    "BuffBarCooldownViewer",
-}
-
--- Rebuilt once per update pass rather than per group: several groups can be dirty
--- at once and walking four frame pools for each of them would be waste.
-local cdmMap, cdmGeneration, generation = nil, -1, 0
-
-local function CooldownManagerMap()
-    if cdmGeneration == generation then return cdmMap end
-    cdmGeneration = generation
-    cdmMap = nil
-
-    if not (C_CooldownViewer and C_CooldownViewer.GetCooldownViewerCooldownInfo) then
-        return nil
-    end
-
-    local map
-    for _, name in ipairs(VIEWERS) do
-        local viewer = _G[name]
-        -- A viewer that is hidden has unregistered UNIT_AURA and is no longer being
-        -- told about aura changes, so whatever it is still holding is stale. Better
-        -- to have no answer than a wrong one.
-        if viewer and viewer:IsShown() then
-            local frames
-            if viewer.GetItemFrames then
-                local ok, result = pcall(viewer.GetItemFrames, viewer)
-                if ok then frames = result end
-            end
-            if not frames and viewer.itemFramePool then
-                frames = {}
-                local ok = pcall(function()
-                    for f in viewer.itemFramePool:EnumerateActive() do
-                        frames[#frames + 1] = f
-                    end
-                end)
-                if not ok then frames = nil end
-            end
-
-            if type(frames) == "table" then
-                for _, f in ipairs(frames) do
-                    local cooldownID     = f and f.cooldownID
-                    local auraInstanceID = f and f.auraInstanceID
-                    if cooldownID and auraInstanceID ~= nil then
-                        local ok, info = pcall(C_CooldownViewer.GetCooldownViewerCooldownInfo, cooldownID)
-                        if ok and info and info.spellID then
-                            map = map or {}
-                            map[info.spellID] = {
-                                id   = auraInstanceID,
-                                unit = f.auraDataUnit or "player",
-                            }
-                        end
-                    end
-                end
-            end
-        end
-    end
-
-    cdmMap = map
-    return map
-end
-
--- Returns an ordered array of instance ids for the group's listed spells, or nil
--- if no path could answer for any of them.
---
--- Each spell is tried twice: the direct lookup first, which is exact but only
--- answers for declassified spells, then the Cooldown Manager bridge. A list can
--- easily be half and half, so the choice is made per spell rather than per group.
 -- When auras are not secret, reading spellId straight off an enumeration is both
 -- allowed and the most reliable match there is: it compares what is *actually on
 -- the unit* rather than asking the client about an id we hope is right.
@@ -1053,29 +962,8 @@ function NAU.MatchListedSpell(map, listedID)
 end
 NAU.AuraMapBySpellID = AuraMapBySpellID
 
---------------------------------------------------------------------------------
--- Estimates from your own casts
---
--- The last resort, and the only one that needs nothing from anybody. Cast data for
--- *the player* is never secret - the predicate reads "produce secret values if the
--- unit being queried is not the player or their pet" - so UNIT_SPELLCAST_SUCCEEDED
--- tells us, in plain numbers, that you cast spell X at time T. In combat, in a
--- raid, in a key, with the Cooldown Manager switched off.
---
--- Combined with a duration learned out of combat, that is enough to draw the icon
--- and count it down without reading the aura at all.
---
--- It is an estimate and is labelled as one, because dead reckoning cannot know
--- about a dispel, an early death, or the target being swapped. For "is my dot
--- still up on the thing I am hitting" it is right nearly all of the time, and a
--- nearly-always-right icon beats the empty space that is the honest alternative.
---------------------------------------------------------------------------------
-
-local estimates = {}        -- [castSpellID] = { start, duration, target }
-
 -- Forward-declared: Touch schedules the coalesced redraw and lives with the event
--- code at the bottom of the file, but a cast and the estimate ticker both need to
--- ask for one from up here. Without this they would close over a nil global.
+-- code at the bottom of the file, but the code above that needs to ask for one too. Without this they would close over a nil global.
 local Touch
 
 --------------------------------------------------------------------------------
@@ -1123,7 +1011,8 @@ local SORT_METHODS = {
     expiration = "Expiration",
     expiryonly = "ExpirationOnly",
     name       = "Name",
-    unsorted   = "Default",
+    -- The client numbers auras as they are applied, so this is arrival order.
+    unsorted   = "AuraInstanceIDOnly",
 }
 
 local function SortMethod(g)
@@ -1312,7 +1201,8 @@ local function FilterString(g, kind)
 
     -- The kind is not optional and is never strained out: it is the difference
     -- between buffs and debuffs, not a refinement of either.
-    local base = (g.kind == "HARMFUL") and "HARMFUL" or "HELPFUL"
+    -- The kind asked for, not the group's: one that shows both is asked twice.
+    local base = ((kind or g.kind) == "HARMFUL") and "HARMFUL" or "HELPFUL"
     local out  = base
 
     for token in full:gmatch("[^|]+") do
@@ -1442,7 +1332,6 @@ local function LookSignature(g)
         g.sortMethod or "", g.sortDirection or "",
         g.missingCover or "", g.missingDesat and 1 or 0,
         g.missingBorder and 1 or 0, rgba(g.missingTint),
-        g.desatOthers and 1 or 0,
     }, "|")
 end
 
@@ -1460,6 +1349,9 @@ local function DropContainer(f)
     -- unanchored and invisible.
     f.container, f.slots, f.slotKeys, f.slotSpell = nil, nil, nil, nil
     f.slotPlaced = nil
+    -- "Always show" has slots of its own, and they went with the container too. Kept,
+    -- the icons would never light up again until a reload.
+    f.missSlots, f.missSpell = nil, nil
     f.groupBuilt, f.initCount, f.firstButton = nil, 0, nil
 end
 
@@ -1928,6 +1820,13 @@ local function MissingSpells(g)
     return ListedSpells(g)
 end
 
+-- A group whose icons the game lays out and sorts, rather than us placing each one.
+-- It takes a spacing, a limit and a sort order; wrapping is not ours to set.
+function NAU.EngineArranged(g)
+    return not NAU.IsContainer(g) and g.watch ~= "cooldown" and g.watch ~= "items"
+           and not OrderedSpells(g) and not MissingSpells(g)
+end
+
 -- Everything this mode puts on screen, taken back down.
 --
 -- Needed because the icons are plain frames of OURS and the sensors are engine slots,
@@ -1946,23 +1845,10 @@ local function ParkMissing(id, c)
     end
 end
 
--- SetAlphaFromBoolean evaluates ONCE, when called - it is a sink, not a binding. So
--- the alpha only follows the aura if something re-applies it, and the first call
--- happens before the engine has bound anything. Re-applied on UNIT_AURA and shortly
--- after a group is built, which covers both.
--- Every outcome is recorded rather than swallowed. "The icons stay up in combat" has
--- several possible causes that look identical on screen - the read being refused, the
--- sink refusing the value, or this simply never running - and a bare pcall hides
--- which. That mistake has been made enough times in this file already.
 NAU.unitStamp = {}
-NAU.missReport = { runs = 0, isShownOK = 0, isShownThrew = 0,
-                   sinkOK = 0, sinkThrew = 0, lastInCombat = false, lastErr = nil }
 
--- Nothing to refresh any more: the inversion is done by stacking, and the engine
--- shows and hides its own button. Kept as a no-op counter so /na diag can still say
--- the mode is alive, and so the shape is here if a future build needs it.
--- Nothing to refresh. The inversion is done by stacking and the engine shows and
--- hides its own button, so this only keeps a counter for /na diag.
+-- "Always show these" is done by stacking: our icon sits underneath and the engine
+-- shows and hides its own button on top, so there is nothing here to refresh.
 --
 -- It used to drive our icon's alpha from a secret boolean, which made a satisfied
 -- spell vanish outright rather than be covered. That is gone, and it is worth
@@ -1979,15 +1865,6 @@ NAU.missReport = { runs = 0, isShownOK = 0, isShownThrew = 0,
 -- filter can match "this aura is not here". Occlusion is the only inversion that
 -- survives combat, and occlusion has to draw something - hence the covered look
 -- being a setting rather than an absence.
-local function RefreshMissing(id)
-    local f = frames[id]
-    if not (f and f.missSlots) then return end
-    local R = NAU.missReport
-    R.runs = R.runs + 1
-    R.lastInCombat = InCombatLockdown() and true or false
-end
-NAU.RefreshMissing = RefreshMissing
-
 local function EnsureMissing(id, index, spellID)
     local f = frames[id]
     local g = NAU.db.groups[id]
@@ -2411,7 +2288,12 @@ function Display:UpdateGroup(id)
     -- first out-of-combat pass with a target.
     --
     -- Built while idle, they are simply waiting when the pull starts.
-    if not InCombatLockdown() and OrderedSpells(g) then
+    if not InCombatLockdown() and MissingSpells(g) then
+        local warm = MissingSpells(g)
+        for i = 1, math.min(#warm, g.maxCount or #warm) do
+            if not (f.missSlots and f.missSlots[i]) then EnsureMissing(id, i, warm[i]) end
+        end
+    elseif not InCombatLockdown() and OrderedSpells(g) then
         local pre = EnsureContainer(id)
         if pre then
             local warm = OrderedSpells(g)
@@ -2465,7 +2347,7 @@ function Display:UpdateGroup(id)
         NAU.groupReport.SetUnit = "MISSING - container has no SetUnit method"
     end
 
-    -- "Only what is missing" - our icons, alpha-driven inverse off engine slots.
+    -- "Always show these" - our icons, with the engine's slots on top of them.
     local missing = MissingSpells(g)
     if missing then
         g._path = "always-show (" .. #missing .. " listed)"
@@ -2489,13 +2371,6 @@ function Display:UpdateGroup(id)
             end
         end
         f.shown = n
-        RefreshMissing(id)
-        -- The first pass runs before the engine has bound anything, so the alphas are
-        -- all "absent" whatever the truth is. One re-apply a moment later settles it;
-        -- UNIT_AURA keeps it right from then on.
-        if C_Timer and C_Timer.After then
-            C_Timer.After(0.1, function() RefreshMissing(id) end)
-        end
         f:Show()
         return
     end
@@ -2655,9 +2530,17 @@ local SAMPLE_ICONS = {
 -- Generic art is the fallback and only the fallback - a category group has no named
 -- spells to draw, because what it matches is decided by the game at the moment an
 -- aura lands and cannot be known in advance.
+--
+-- A cooldown aura has no "only these" to switch on - its list is the whole of it - and
+-- "always show these" is a list too.
+local function PreviewSpells(g)
+    if g.watch == "cooldown" or g.spellMode == "missing" then return ListedSpells(g) end
+    return OrderedSpells(g)
+end
+
 local function PreviewIcons(g)
     local out = {}
-    local spells = OrderedSpells(g)
+    local spells = PreviewSpells(g)
     if spells then
         for _, spellID in ipairs(spells) do
             local tex = C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(spellID)
@@ -2690,7 +2573,7 @@ function Display:FillWithSamples(id, g, f)
         -- else: this id came out of the player's own spell list, not off a live aura,
         -- so it is a plain value and never a secret one.
         if b.name:IsShown() then
-            local spells = OrderedSpells(g)
+            local spells = PreviewSpells(g)
             local sid = spells and spells[i]
             local nm = sid and C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(sid)
             SetName(b.name, g, nm or "Aura name")
@@ -2736,7 +2619,9 @@ end
 -- a duration OBJECT which goes straight into the Cooldown widget and animates itself.
 -- That is why the sweep is exact during an encounter while a printed countdown is not.
 function Display:UpdateCooldowns(id, g, f, preview)
-    local spells = OrderedSpells(g) or {}
+    -- Listed, not ordered: the spell mode belongs to auras, and one left on another
+    -- setting from before this was a cooldown group would empty the row.
+    local spells = ListedSpells(g) or {}
     local shown = 0
 
     for _, listed in ipairs(spells) do
@@ -3272,6 +3157,22 @@ function NAU.MoveGroupTo(id, x, y)
     Display:ApplySettings()
 end
 
+-- The middle of the screen. A group of auras moves by moving what is in it, as above.
+function NAU.CentreGroup(id)
+    local g = NAU.db.groups[id]
+    if not g then return end
+    local f = frames[id]
+    local moving = f and NAU.IsContainer(g)
+    if moving then
+        BeginGroupDrag(id)
+        f:ClearAllPoints()
+        f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+        EndGroupDrag(id)
+    end
+    g.point, g.relPoint, g.x, g.y = "CENTER", "CENTER", 0, 0
+    Display:ApplySettings()
+end
+
 -- Applies the old row-stacking, once, when asked for. It stopped being what a group
 -- DOES and became something you can ask it to do - which is the useful half without
 -- the half that threw your arrangement away.
@@ -3624,6 +3525,8 @@ function Display:ToggleLock(locked)
         return
     end
 
+    -- "Sample icons" on the placing bar is for placing; it goes when the bar does.
+    if locked then testing = false end
     self:SetLocked(locked)
     if locked then
         NAU.Print("groups locked.")
@@ -3637,7 +3540,18 @@ function Display:ToggleLock(locked)
     if NAU.OnLockChanged then NAU.OnLockChanged(NAU.db.locked) end
 end
 
+-- A pull ends the samples: they cannot be told apart from the real thing.
+function Display:StopTest()
+    if not testing then return end
+    testing = false
+    self:UpdateAll()
+end
+
 function Display:Test()
+    if not testing and InCombatLockdown() then
+        NAU.Print("sample icons cannot be shown during combat - try again after the fight.")
+        return
+    end
     testing = not testing
     self:UpdateAll()
     if testing then
@@ -4115,7 +4029,9 @@ local RETRACK_EVENTS = {
 -- Entering an instance while in combat is not hypothetical: a Mythic+ pull can start
 -- before the loading screen has finished settling.
 local rebuildPending = false
+local lastGroupType
 local function RebuildWhenSafe()
+    lastGroupType = NAU.GroupType()
     if InCombatLockdown() then
         rebuildPending = true
         -- Still refresh what is on screen. The live conditions can be answered
@@ -4128,9 +4044,9 @@ local function RebuildWhenSafe()
     if NAU.RefreshOptions then NAU.RefreshOptions() end
 end
 
--- Which groups exist can depend on being in a boss fight, so this is tracked rather
--- than asked for on demand: there is no "am I in an encounter" call, only the two
--- events that bracket one.
+-- Which groups exist can depend on being in a boss fight. Tracked from the two events
+-- that bracket one, and asked for once on arriving somewhere: a reload or a disconnect
+-- mid-fight misses the start.
 local function SetEncounter(state)
     if NAU.inEncounter == state then return end
     NAU.inEncounter = state
@@ -4368,8 +4284,18 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         NAU.InvalidateTrackedSet()
     end
 
+    if event == "PLAYER_ENTERING_WORLD" and C_InstanceEncounter
+       and C_InstanceEncounter.IsEncounterInProgress then
+        local ok, on = pcall(C_InstanceEncounter.IsEncounterInProgress)
+        if ok and not (issecretvalue and issecretvalue(on)) then SetEncounter(on and true or false) end
+    end
     if event == "ENCOUNTER_START" then SetEncounter(true)  return end
     if event == "ENCOUNTER_END"   then SetEncounter(false) return end
+
+    -- A roster event fires for every join, leave, move and role change while a raid
+    -- fills. What a group can ask about is solo, party or raid, so only a change of
+    -- that is worth a rebuild.
+    if event == "GROUP_ROSTER_UPDATE" and NAU.GroupType() == lastGroupType then return end
 
     if event == "GROUP_ROSTER_UPDATE" or event == "ZONE_CHANGED_NEW_AREA"
        or event == "PLAYER_DIFFICULTY_CHANGED" then

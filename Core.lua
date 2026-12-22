@@ -285,11 +285,6 @@ function NAU.MinStacks(g, spellID)
     return math.floor(n)
 end
 
--- Why each gated spell is or is not drawing, for /na stacks. "The icon is missing"
--- has three causes here - under the threshold, unreadable, or simply not up - and
--- they need different answers from the player.
-NAU.gateReport = {}
-
 -- The spell id a slot should point at this pass: the spell itself, or nil to park the
 -- slot because the threshold is not met.
 --
@@ -302,14 +297,8 @@ function NAU.GateSpell(g, spellID)
     local want = NAU.MinStacks(g, spellID)
     if want == 0 then return spellID end
 
-    local enough = NAU.StacksAtLeast(g.unit or "player", spellID, want)
-    local key = (g.name or "?") .. " / " .. tostring(spellID)
-    if enough == false then
-        NAU.gateReport[key] = "under " .. want .. ", parked"
-        return nil
-    end
-    NAU.gateReport[key] = (enough == true) and ("at " .. want .. "+, showing")
-                                           or  ("unknown - showing anyway (needs " .. want .. ")")
+    -- Unreadable is not "no": the icon shows. /na gate says which it was.
+    if NAU.StacksAtLeast(g.unit or "player", spellID, want) == false then return nil end
     return spellID
 end
 
@@ -1129,21 +1118,6 @@ function NAU.SpellChargeValue(spellID)
     if spellHasCharges[spellID] == false then return nil end
 
     return info.currentCharges
-end
-
--- Charges, which are what "stacks" means for a spell.
---
--- Two charges of Intercession is the same shape of information as two stacks of a
--- buff, and it belongs in the same place on the icon. Returns nil for a spell that
--- has no charges at all, so a plain cooldown draws nothing rather than "1".
-function NAU.SpellChargeCount(spellID)
-    local S = C_Spell
-    if not (S and S.GetSpellCharges) then return nil end
-    local ok, info = pcall(S.GetSpellCharges, spellID)
-    if not ok or type(info) ~= "table" then return nil end
-    local max = NAU.Plain(info.maxCharges)
-    if not max or max < 2 then return nil end
-    return NAU.Plain(info.currentCharges), max
 end
 
 -- Will the Cooldown widget draw its own countdown if asked?
@@ -2164,7 +2138,6 @@ NAU.groupDefaults = {
     showBorder    = true,
     borderSize    = 1,
     borderColor   = { 0, 0, 0, 0.9 },
-    desatOthers   = false,    -- dim auras that are not yours
 
     font        = "Friz Quadrata TT",
     fontSize    = 12,
@@ -2656,7 +2629,7 @@ local LOOK_KEYS = {
     "zoomIcon", "showSwipe", "reverseSwipe", "showTimer", "showStacks",
     "missingDesat", "missingTint", "missingBorder",
     "showBorder", "borderSize",
-    "desatOthers", "font", "fontSize", "fontOutline",
+    "font", "fontSize", "fontOutline",
     "timerAnchor", "timerX", "timerY", "timerOutside",
     "stackAnchor", "stackX", "stackY", "stackOutside",
     "timerFont", "timerSize", "timerOutline", "stackFont", "stackSize", "stackOutline",
@@ -2686,7 +2659,15 @@ function NAU.ApplyLookEverywhere(fromID)
     for id, g in pairs(NAU.db.groups) do
         if id ~= fromID then
             for _, key in ipairs(LOOK_KEYS) do
-                g[key] = src[key]
+                local v = src[key]
+                -- A colour is a table: handed over as it is, both auras would hold the
+                -- same one and recolouring either would recolour both.
+                if type(v) == "table" then
+                    local copy = {}
+                    for i, n in ipairs(v) do copy[i] = n end
+                    v = copy
+                end
+                g[key] = v
             end
             for _, key in ipairs(LOOK_COLORS) do
                 local c, s = g[key], src[key]
@@ -3096,9 +3077,16 @@ end
 
 function NAU.FontList() return MediaList(STOCK_FONTS, "font") end
 
+-- Asked for by name rather than looked up in the list above, which fetches every font
+-- you have installed. This runs for each piece of text on every step of a slider drag.
 function NAU.FontPath(name)
-    for _, entry in ipairs(NAU.FontList()) do
+    for _, entry in ipairs(STOCK_FONTS) do
         if entry.name == name then return entry.path end
+    end
+    local LSM = _G.LibStub and _G.LibStub("LibSharedMedia-3.0", true)
+    if LSM and name then
+        local ok, path = pcall(LSM.Fetch, LSM, "font", name, true)
+        if ok and type(path) == "string" then return path end
     end
     return STOCK_FONTS[1].path
 end
@@ -3894,19 +3882,6 @@ function NAU.Diagnose()
 
         -- Where everything actually is. Reached only when the engine says it built
         -- frames, since that is the case where the screen and the addon disagree.
-        -- The missing-icons path, when this group uses it. Each counter separates a
-        -- different reason the icons might be stuck: never refreshed, the read
-        -- refused, or the alpha sink refusing the value.
-        if g.spellMode == "missing" and NAU.missReport then
-            local R = NAU.missReport
-            print(string.format(
-                "      missing icons: %d refresh(es), IsShown %d ok / %d threw, alpha %d ok / %d threw",
-                R.runs, R.isShownOK, R.isShownThrew, R.sinkOK, R.sinkThrew))
-            print(string.format("      last refresh was in combat: %s%s",
-                tostring(R.lastInCombat),
-                R.lastErr and ("  |cffff8080" .. R.lastErr .. "|r") or ""))
-        end
-
         -- What hide-when-empty last decided, and on what. "unknown" means the client
         -- was not answering, which must never hide the group.
         if NAU.Display.LastAnyUp then
@@ -4039,11 +4014,6 @@ function NAU.Diagnose()
                     print(string.format("        |cffffd479%d|r %s - %s%s",
                         spellID, name or "?", how, live))
                 end
-            end
-
-            if g._viaScan or g._viaDirect or g._viaBridge or g._viaEstimate then
-                print(string.format("      matched now: %d by reading the unit, %d direct, %d via Cooldown Manager, %d estimated from your casts",
-                    g._viaScan or 0, g._viaDirect or 0, g._viaBridge or 0, g._viaEstimate or 0))
             end
 
             -- The specific, actionable warning. If the unit visibly has auras and

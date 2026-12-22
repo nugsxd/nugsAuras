@@ -1,3 +1,32 @@
+## 0.42.0
+
+- **"Always show these" keeps working after you change a setting.** The icons used to
+  stay in their missing look until a reload. It also works on your first target after
+  logging in when you're already in combat.
+- A cooldown aura shows its spells whatever its spell mode was set to before.
+- An aura showing both buffs and debuffs no longer loses its debuff filter when the
+  game turns down one of the categories.
+- **"Use this look everywhere" copies colours properly.** Changing a colour on one aura
+  afterwards used to change it on all of them.
+- Typing in a box and then clicking another aura saves to the one you typed it for, and
+  Escape puts the old text back.
+- Reloading in the middle of a boss fight is recognised as being in one.
+- Sample icons go away when you lock your auras or a fight starts, and the settings
+  window doesn't open in combat, because it fills your auras with samples.
+- Previews use your own spells in "Always show these" and cooldown auras.
+- Opening a list in combat for the first time no longer eats your key presses.
+- **Settings that did nothing are gone.** "Dim auras that are not mine" is removed, and
+  wrapping, sorting, icon size, icon limits, categories and stack counts only show for
+  the auras they apply to.
+- "As they come" sorts by when each aura landed. It used to be the same as "Mine first".
+- A timer, count or name with its own font can go back to the aura's font: pick
+  "Default" at the top of the list.
+- "Move to centre" works on groups.
+- Cooldown lists say whether you know each spell instead of "not on target".
+- Long dropdown choices, long spell names and the "Right now" line on the Load tab no
+  longer get cut off or overlap. "Shadow down" is now "Shadow up", which is what it did.
+- Lighter while a raid fills: people joining and leaving no longer rebuilds every aura.
+
 ## 0.41.0
 
 - **Your auras get out of the way while flying, in a vehicle and in a pet battle.**

@@ -1,5 +1,9 @@
 --------------------------------------------------------------------------------
--- nugsAuras  -  SpellNames.lua
+-- nugsAuras
+-- Copyright (c) 2026 nugs. All Rights Reserved.
+-- Unauthorized copying, distribution, or modification is prohibited. See LICENSE.
+--
+-- SpellNames.lua
 --
 -- GENERATED FILE. Do not edit by hand; every change here is overwritten.
 --
