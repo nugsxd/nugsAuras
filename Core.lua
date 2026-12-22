@@ -540,6 +540,19 @@ local function BuildSpecMap()
     if classSpecs then return end
     classSpecs, specClass = {}, {}
 
+    -- Forever's own list has one spec per class, whatever the talents are. Its specs are
+    -- the three talent trees (see nugsSpec.lua).
+    if NAU.IS_FOREVER then
+        for i = 1, GetNumClasses and GetNumClasses() or 0 do
+            local _, classFile = GetClassInfo(i)
+            if classFile then
+                classSpecs[classFile] = NAU.ForeverSpecs(classFile)
+                for _, s in ipairs(classSpecs[classFile]) do specClass[s.id] = classFile end
+            end
+        end
+        return
+    end
+
     local classCount = GetNumClasses and GetNumClasses() or 0
     for i = 1, classCount do
         -- Every read is guarded. A class whose spec list cannot be read drops out of
@@ -585,7 +598,8 @@ end
 
 function NAU.ClassOfSpec(specID)
     BuildSpecMap()
-    return specID and specClass[specID] or nil
+    return specID and (specClass[specID]
+        or (NAU.IS_FOREVER and NAU.ForeverSpecClass(specID))) or nil
 end
 
 -- The point diagonally across the frame from each one, which is what turns a
@@ -2365,6 +2379,7 @@ local SpecInfo  = (C_SpecializationInfo and C_SpecializationInfo.GetSpecializati
                   or _G.GetSpecializationInfo
 
 function NAU.CurrentSpecID()
+    if NAU.IS_FOREVER then return (NAU.ForeverSpec()) end
     if not (SpecIndex and SpecInfo) then return nil end
     local index = SpecIndex()
     if not index then return nil end
@@ -2943,6 +2958,15 @@ function NAU.NormaliseGroups()
                 -- table, so nothing reads it as "filtered to nothing" and so the next
                 -- login tries again instead of recording the failure permanently.
                 if not next(g.load.classes) then g.load.classes = nil end
+            end
+
+            -- On Forever a spec used to be saved as the one id its whole class shares.
+            -- The class is written down by now, which is all that id ever said.
+            if NAU.IS_FOREVER and g.load.classes then
+                for specID in pairs(g.specs) do
+                    local _, classWide = NAU.ForeverSpecClass(specID)
+                    if classWide then g.specs[specID] = nil end
+                end
             end
         end
 

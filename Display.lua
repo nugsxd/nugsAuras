@@ -4248,6 +4248,14 @@ function NAU.WhyProbe(quiet)
     end
 end
 
+-- Points moved to another tree on Forever: the same rebuild a spec swap gets on retail.
+if NAU.IS_FOREVER then
+    NAU.WatchForeverSpec(function()
+        NAU.InvalidateTrackedSet()
+        RebuildWhenSafe()
+    end)
+end
+
 events:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
     -- Wrapped: this is diagnostics riding on the handler every event goes through,
     -- and a mistake in it must cost the record, never the display.

@@ -1,3 +1,10 @@
+## 0.42.1
+
+- **WoW Forever: specs work.** Your spec there is the talent tree with the most points in
+  it. "Holy" and "Shadow" are separate choices in the Class list, and auras come and go
+  as you respec or swap dual spec. Before, every spec of a class counted as the same one.
+- With no talent points spent there's no spec yet, and every aura for your class loads.
+
 ## 0.42.0
 
 - **"Always show these" keeps working after you change a setting.** The icons used to
