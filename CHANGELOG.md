@@ -1,3 +1,16 @@
+## 0.43.0
+
+- **A new settings window.** Redrawn from scratch. Your auras stay listed on the left, in
+  their groups, whichever page you're on. Drag one on to a group to put it in, or on to a
+  heading to take it out.
+- **How the spell list works is four pictures now:** categories decide, only these, all but
+  these, or always show these.
+- Settings for a number you've switched off are hidden, so the pages are shorter.
+- Deleting an aura asks first. Deleting a group still keeps the auras inside it.
+- A new or copied aura opens its group and scrolls into view.
+- The list of items from your bags is no longer cut off at 12.
+- "Content" on the Load page is called "Place", and Diagnostics has moved to that page.
+
 ## 0.42.1
 
 - **WoW Forever: specs work.** Your spec there is the talent tree with the most points in
